@@ -104,6 +104,18 @@ pub fn handle_shortcuts(s: &mut AppState, ctx: &egui::Context) {
             }
 }
 
+/// Viewer mode's keys: only the ones that move the view (nothing edits a document out of sight).
+pub fn viewer_shortcuts(s: &mut AppState, ctx: &egui::Context) {
+    if s.dialogs.confirm_close.is_some() || s.dialogs.confirm_quit || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    for a in s.settings.keymap.triggered(ctx) {
+        if matches!(a, Action::ZoomIn | Action::ZoomOut | Action::ZoomFit | Action::Zoom100 | Action::RotateViewLeft | Action::RotateViewRight | Action::ResetView) {
+            run_action(s, a, ctx);
+        }
+    }
+}
+
 pub fn script_key(s: &mut AppState, key: &ToolKey) {
     tool_key(s, key);
 }
@@ -228,9 +240,7 @@ pub fn run_action(s: &mut AppState, a: Action, ctx: &egui::Context) {
         }
         Action::ZoomFit => {
             if let Some(d) = s.doc_mut() {
-                d.view.fitted = false;
-                d.view.zoom = 1.0;
-                d.view.pan = [0.0, 0.0];
+                d.view.request_fit();
             }
         }
         Action::Zoom100 => {

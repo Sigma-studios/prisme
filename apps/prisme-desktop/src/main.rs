@@ -10,8 +10,15 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let start = std::time::Instant::now();
-    // Files passed on the command line (also used by "Open with…").
-    let files: Vec<std::path::PathBuf> = std::env::args().skip(1).map(Into::into).collect();
+    // Files passed on the command line (also used by "Open with…"). `--view`: viewer mode,
+    // the image alone until a double-click opens the editor.
+    let mut view = false;
+    let files: Vec<std::path::PathBuf> = std::env::args()
+        .skip(1)
+        .filter(|a| if a == "--view" { view = true; false } else { true })
+        .map(Into::into)
+        .collect();
+    let view = view && !files.is_empty();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Prisme")
@@ -34,6 +41,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let mut app = prisme_ui::PrismeApp::new(cc);
+            app.set_viewer(view);
             for f in files {
                 match std::fs::read(&f) {
                     Ok(bytes) => {

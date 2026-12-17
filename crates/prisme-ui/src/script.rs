@@ -11,7 +11,7 @@
 //! `hdr-status` (log surface format / colour space / headroom) · `liquify-mode:forward|bloat|pucker|twirl-cw|…`
 //! (`LiquifyMode::id`) · `hold:x,y,SECONDS` (press and hold still, ticking the tool at 30 Hz: stationary
 //! liquify modes, airbrush) · `sleep:SECONDS` (block the UI thread: wall-clock pauses, e.g. to sample
-//! memory while background work finishes) · `panel:<title>` (show a panel, e.g. `panel:Performance`) · `perf-limit:MS` (slow-frame limit) · `perf-report` (log the Performance panel's report) · `quit`.
+//! memory while background work finishes) · `panel:<title>` (show a panel, e.g. `panel:Performance`) · `view` / `edit` (viewer mode on, back to the editor) · `perf-limit:MS` (slow-frame limit) · `perf-report` (log the Performance panel's report) · `quit`.
 
 use crate::app::AppState;
 use prisme_tools::{Phase, ToolInput, ToolKey, ToolKind};
@@ -319,6 +319,8 @@ pub fn step(s: &mut AppState, sc: &mut Script, ctx: &egui::Context) {
         "perf-limit" => s.settings.perf_slow_ms = arg.parse().unwrap_or(s.settings.perf_slow_ms),
         "perf-report" => log::info!("script: {}", crate::perf::report(s)),
         "hdr-status" => log::info!("script: hdr-status {:?} (mode {:?}, highlights {:?})", s.hdr, s.settings.hdr_mode, s.settings.hdr_highlights),
+        "view" => s.viewer = true,
+        "edit" => s.leave_viewer(),
         "shortcuts" => crate::shortcuts::open(s),
         "new-dialog" => {
             s.dialogs.new_doc.open = true;

@@ -7,6 +7,7 @@ Runs on Windows, macOS, Linux and the web (WebGPU).
 
 ```sh
 cargo run --release -p prisme-desktop -- [image files…]   # desktop (--list-formats prints openable extensions)
+cargo run --release -p prisme-desktop -- --view image.jpg # viewer: the image alone (drag, wheel/pinch zoom); double-click to edit
 cd apps/prisme-web && trunk serve --release               # web (needs a WebGPU browser)
 cargo test --workspace --release                          # tests (GPU tests use any available adapter)
 apps/prisme-desktop/install-macos.sh [--pull]             # build and install /Applications/Prisme.app (rerun to update)

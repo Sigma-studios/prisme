@@ -71,12 +71,7 @@ pub fn canvas_tab(s: &mut AppState, ui: &mut Ui) {
             let anchor = pointer.map(|p| d.view.screen_to_doc(center, p)).unwrap_or(d.view.pan);
             d.view.zoom_at(zoom_delta, anchor);
         } else if scroll != Vec2::ZERO {
-            let (sn, cs) = (-d.view.rotation).sin_cos();
-            let dx = -scroll.x / d.view.zoom;
-            let dy = -scroll.y / d.view.zoom;
-            d.view.pan[0] += dx * cs - dy * sn;
-            d.view.pan[1] += dx * sn + dy * cs;
-            d.view.fitted = false;
+            d.view.pan_by_screen(scroll);
         }
     }
 
@@ -132,14 +127,7 @@ pub fn canvas_tab(s: &mut AppState, ui: &mut Ui) {
             egui::Event::PointerMoved(pos) => {
                 if ds.panning {
                     if let Some(last) = ds.last_pos {
-                        let d = &mut s.docs[active];
-                        let delta = *pos - last;
-                        let (sn, cs) = (-d.view.rotation).sin_cos();
-                        let dx = -delta.x / d.view.zoom;
-                        let dy = -delta.y / d.view.zoom;
-                        d.view.pan[0] += dx * cs - dy * sn;
-                        d.view.pan[1] += dx * sn + dy * cs;
-                        d.view.fitted = false;
+                        s.docs[active].view.pan_by_screen(*pos - last);
                     }
                     ds.last_pos = Some(*pos);
                 } else if ds.tool_active {
@@ -232,6 +220,83 @@ pub fn canvas_tab(s: &mut AppState, ui: &mut Ui) {
     }
 
     resp.context_menu(|ui| crate::commands::canvas_context_menu(s, ui));
+}
+
+/// Viewer mode (`prisme --view`): the image alone, filling the window. Drag or two-finger
+/// scroll moves it, the mouse wheel, a pinch or Ctrl+scroll zoom at the pointer, and a
+/// double-click opens the editor on the same view.
+pub fn viewer(s: &mut AppState, ui: &mut Ui) {
+    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    let ctx = ui.ctx().clone();
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(21, 22, 24));
+    s.hover_doc = None;
+    if s.docs.is_empty() {
+        // Still decoding (the app leaves the viewer if nothing comes of it).
+        ui.put(Rect::from_center_size(rect.center(), Vec2::splat(28.0)), egui::Spinner::new().size(28.0));
+        return;
+    }
+    if resp.double_clicked() {
+        s.leave_viewer();
+        ctx.request_repaint();
+        return;
+    }
+    let ppp = ctx.pixels_per_point();
+    let center = rect.center();
+    let active = s.active;
+
+    // Fit edge to edge, no larger than actual pixels: on first show, on Fit on Screen, and
+    // again when the window changes size while nothing moved the view.
+    let size_id = ui.id().with("viewer-size");
+    let last_size: Option<Vec2> = ctx.data(|d| d.get_temp(size_id));
+    ctx.data_mut(|d| d.insert_temp(size_id, rect.size()));
+    let v = s.docs[active].view;
+    if (!v.fitted && v.zoom == 1.0 && v.pan == [0.0, 0.0]) || (v.fitted && last_size != Some(rect.size())) {
+        let r = crate::commands::doc_extent(s, s.docs[active].doc());
+        s.docs[active].view.fit_within(r, rect.size(), 0.0, 1.0 / ppp);
+    }
+
+    let hovered = resp.hovered() || resp.contains_pointer();
+    let (zoom_delta, pointer, pointer_delta, events) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos(), i.pointer.delta(), i.events.clone()));
+    let d = &mut s.docs[active];
+    if hovered {
+        let anchor = |d: &crate::doc::DocState| pointer.map(|p| d.view.screen_to_doc(center, p)).unwrap_or(d.view.pan);
+        // Pinch, Ctrl+scroll.
+        if zoom_delta != 1.0 {
+            let a = anchor(d);
+            d.view.zoom_at(zoom_delta, a);
+        }
+        for ev in &events {
+            let egui::Event::MouseWheel { unit, delta, modifiers, .. } = ev else { continue };
+            if modifiers.ctrl || modifiers.command {
+                continue; // already in zoom_delta
+            }
+            match unit {
+                // A touchpad scrolls in points: move around.
+                egui::MouseWheelUnit::Point => d.view.pan_by_screen(*delta),
+                // A mouse wheel turns in notches: zoom.
+                _ => {
+                    let notches = if delta.y != 0.0 { delta.y } else { delta.x };
+                    let a = anchor(d);
+                    d.view.zoom_at(1.2f32.powf(notches), a);
+                }
+            }
+        }
+    }
+    // Drag with the left or middle button, from the first pixel (no drag threshold).
+    let dragging = resp.is_pointer_button_down_on();
+    if dragging && pointer_delta != Vec2::ZERO {
+        d.view.pan_by_screen(pointer_delta);
+    }
+
+    {
+        let _s = prisme_core::perf::span("render");
+        render(s, &ctx, rect, ppp, &painter);
+    }
+    if dragging {
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+
 }
 
 /// Why the current tool can't edit its target right now (locked layer, wrong layer type…).

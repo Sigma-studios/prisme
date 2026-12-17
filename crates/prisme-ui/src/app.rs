@@ -94,6 +94,9 @@ pub struct AppState {
     pub perf: crate::perf::PerfState,
     /// Show this panel (opened in the focused leaf if it isn't docked).
     pub open_tab: Option<Tab>,
+    /// Viewer mode (`--view`): the image alone, no menus, panels or tools, until a
+    /// double-click opens the editor.
+    pub viewer: bool,
 }
 
 pub struct PrismeApp {
@@ -210,10 +213,16 @@ impl PrismeApp {
             startup_frames: Some(0),
             perf: Default::default(),
             open_tab: None,
+            viewer: false,
         };
         s.install_text_bounds();
         crate::jobs::check_recovery(&mut s);
         PrismeApp { dock, s, script: crate::script::Script::from_env() }
+    }
+
+    /// Start in viewer mode: the image alone, until a double-click opens the editor.
+    pub fn set_viewer(&mut self, on: bool) {
+        self.s.viewer = on;
     }
 
     /// Open files passed on the command line (native) or via URL (web).
@@ -240,6 +249,17 @@ impl AppState {
 
     pub fn doc_mut(&mut self) -> Option<&mut DocState> {
         self.docs.get_mut(self.active)
+    }
+
+    /// From viewer mode to the editor, on the same view. A view still fitted to the window
+    /// fits the editor's smaller canvas instead.
+    pub fn leave_viewer(&mut self) {
+        self.viewer = false;
+        for d in &mut self.docs {
+            if d.view.fitted {
+                d.view.request_fit();
+            }
+        }
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -397,6 +417,11 @@ impl eframe::App for PrismeApp {
             let _s = prisme_core::perf::span("land strokes");
             crate::stroke::poll(s, &ctx);
         }
+        // Nothing to view (the file couldn't be opened), or documents to recover first: the
+        // editor, where the message or the prompt shows.
+        if s.viewer && (!s.dialogs.recovery.is_empty() || s.docs.is_empty() && s.jobs.is_empty()) {
+            s.leave_viewer();
+        }
         startup_doc(s, &ctx);
         if let Some(sc) = &mut self.script {
             let _s = prisme_core::perf::span("script");
@@ -440,9 +465,19 @@ impl eframe::App for PrismeApp {
         crate::jobs::quit_flow(s, &ctx);
         {
             let _s = prisme_core::perf::span("shortcuts");
-            crate::commands::handle_shortcuts(s, &ctx);
+            if s.viewer {
+                crate::commands::viewer_shortcuts(s, &ctx);
+            } else {
+                crate::commands::handle_shortcuts(s, &ctx);
+            }
         }
         handle_dropped_files(s, &ctx);
+
+        if s.viewer {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| crate::canvas::viewer(s, ui));
+            self.end_frame(&ctx, t0);
+            return;
+        }
 
         let chrome = prisme_core::perf::span("menus & bars");
         egui::Panel::top("menu").show(ui, |ui| {
@@ -506,19 +541,7 @@ impl eframe::App for PrismeApp {
                 .show_inside(ui, &mut Viewer { s });
         });
 
-        {
-            let _s = prisme_core::perf::span("dialogs");
-            crate::dialogs::show(s, &ctx);
-        }
-        {
-            let _s = prisme_core::perf::span("autosave");
-            crate::jobs::autosave(s);
-        }
-        if !s.jobs.is_empty() || s.gpu.as_ref().is_some_and(|g| g.pick.is_some() || g.scopes.busy()) {
-            ctx.request_repaint();
-        }
-        s.frame_ms = ((prisme_platform::now_seconds() - t0) * 1000.0) as f32;
-        crate::perf::end(s, &ctx, s.frame_ms);
+        self.end_frame(&ctx, t0);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -537,6 +560,24 @@ impl eframe::App for PrismeApp {
 }
 
 impl PrismeApp {
+    /// Dialogs, autosave and frame timing, after the editor or the viewer drew.
+    fn end_frame(&mut self, ctx: &egui::Context, t0: f64) {
+        let s = &mut self.s;
+        {
+            let _s = prisme_core::perf::span("dialogs");
+            crate::dialogs::show(s, ctx);
+        }
+        {
+            let _s = prisme_core::perf::span("autosave");
+            crate::jobs::autosave(s);
+        }
+        if !s.jobs.is_empty() || s.gpu.as_ref().is_some_and(|g| g.pick.is_some() || g.scopes.busy()) {
+            ctx.request_repaint();
+        }
+        s.frame_ms = ((prisme_platform::now_seconds() - t0) * 1000.0) as f32;
+        crate::perf::end(s, ctx, s.frame_ms);
+    }
+
     pub fn reset_layout(&mut self) {
         self.dock = default_dock();
     }
@@ -603,11 +644,11 @@ fn handle_dropped_files(s: &mut AppState, ctx: &egui::Context) {
 }
 
 /// Where a dropped or pasted file goes: placed as a layer in the open document, unless opened
-/// `separately` (Shift), it is a project, or the document is the untouched launch one (which
-/// the file replaces).
+/// `separately` (Shift), it is a project, the document is the untouched launch one (which
+/// the file replaces), or this is the viewer (which shows it next).
 fn drop_target(s: &AppState, name: &str, separately: bool) -> Option<u64> {
     let blank = s.doc().is_some_and(|d| d.blank_startup && !d.is_dirty());
-    let place = !s.docs.is_empty() && !blank && !separately && !prisme_io::is_project_file(name);
+    let place = !s.docs.is_empty() && !blank && !separately && !s.viewer && !prisme_io::is_project_file(name);
     if place { s.doc().map(|d| d.id) } else { None }
 }
 

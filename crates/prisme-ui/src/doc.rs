@@ -45,12 +45,31 @@ impl View {
 
     /// Fit document rect `r` (the page, or content bounds on an infinite canvas) in `area`.
     pub fn fit(&mut self, r: prisme_core::IRect, area: egui::Vec2) {
+        self.fit_within(r, area, 40.0, 64.0);
+    }
+
+    /// Fit `r` in `area` less `margin` points on each axis, zooming in no further than `max_zoom`.
+    pub fn fit_within(&mut self, r: prisme_core::IRect, area: egui::Vec2, margin: f32, max_zoom: f32) {
         let (w, h) = (r.width().max(1) as f32, r.height().max(1) as f32);
-        let z = ((area.x - 40.0) / w).min((area.y - 40.0) / h);
-        self.zoom = z.clamp(0.01, 64.0);
+        let z = ((area.x - margin) / w).min((area.y - margin) / h);
+        self.zoom = z.clamp(0.01, max_zoom.max(0.01));
         self.pan = [r.x0 as f32 + w * 0.5, r.y0 as f32 + h * 0.5];
         self.rotation = 0.0;
         self.fitted = true;
+    }
+
+    /// Ask the canvas to fit the document on its next frame (what Fit on Screen does).
+    pub fn request_fit(&mut self) {
+        *self = View::default();
+    }
+
+    /// Move the content by `delta` screen points (a drag or a scroll).
+    pub fn pan_by_screen(&mut self, delta: egui::Vec2) {
+        let (sn, cs) = (-self.rotation).sin_cos();
+        let (dx, dy) = (-delta.x / self.zoom, -delta.y / self.zoom);
+        self.pan[0] += dx * cs - dy * sn;
+        self.pan[1] += dx * sn + dy * cs;
+        self.fitted = false;
     }
 
     /// Zoom by `factor` keeping document point `anchor` fixed on screen.
