@@ -245,15 +245,15 @@ pub fn viewer(s: &mut AppState, ui: &mut Ui) {
     let center = rect.center();
     let active = s.active;
 
-    // Fit edge to edge, no larger than actual pixels: on first show, on Fit on Screen, and
-    // again when the window changes size while nothing moved the view.
+    // Fit edge to edge, as large as the window allows (small images scale up too): on first
+    // show, on Fit on Screen, and again when the window changes size while nothing moved the view.
     let size_id = ui.id().with("viewer-size");
     let last_size: Option<Vec2> = ctx.data(|d| d.get_temp(size_id));
     ctx.data_mut(|d| d.insert_temp(size_id, rect.size()));
     let v = s.docs[active].view;
     if (!v.fitted && v.zoom == 1.0 && v.pan == [0.0, 0.0]) || (v.fitted && last_size != Some(rect.size())) {
         let r = crate::commands::doc_extent(s, s.docs[active].doc());
-        s.docs[active].view.fit_within(r, rect.size(), 0.0, 1.0 / ppp);
+        s.docs[active].view.fit_within(r, rect.size(), 0.0, 64.0);
     }
 
     let hovered = resp.hovered() || resp.contains_pointer();
@@ -466,7 +466,10 @@ fn render(s: &mut AppState, ctx: &egui::Context, rect: Rect, ppp: f32, painter: 
     let use_dither = s.settings.dither_display;
     let output = s.hdr.output(s.settings.hdr_highlights);
     let scope_range = if s.settings.scope_range >= 1.0 { s.settings.scope_range } else { s.hdr.scope_range() };
-    let pixel_grid = s.settings.pixel_grid;
+    // The viewer shows a photo: no pixel grid, and smooth scaling up to 4× (a small image
+    // filling the window), crisp pixels only beyond that.
+    let viewer = s.viewer;
+    let pixel_grid = s.settings.pixel_grid && !viewer;
     let editing_mask = s.settings.tools.edit_saved_mask;
     let active = s.active;
     let interacting = s.tools.get(&s.tool).is_some_and(|t| t.busy()) || ctx.input(|i| i.pointer.any_down());
@@ -587,7 +590,7 @@ fn render(s: &mut AppState, ctx: &egui::Context, rect: Rect, ppp: f32, painter: 
     let params = DisplayParams {
         fb_to_doc: d.view.fb_to_doc(center, ppp),
         level_scale: 1.0 / k as f32,
-        nearest: zoom_px >= 2.0,
+        nearest: zoom_px >= if viewer { 4.0 } else { 2.0 },
         doc_size: if infinite { [-1.0; 2] } else { [w as f32, h as f32] },
         checker_px: 8.0 * ppp,
         display_space: prisme_color::RgbSpace::Srgb,
